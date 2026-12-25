@@ -1,0 +1,109 @@
+#!/bin/bash
+set -u
+set -e
+trap 'echo the script failed at "$LINENO"' ERR
+#the disklog function
+function disklog {
+read -p "Input paths to check (separate multiple paths with spaces): " partition
+
+local threshold=80
+for ni in $partition
+do
+        if [[ ! -e "$ni" ]]
+then
+    echo "Invalid path: $ni"
+    continue
+fi
+        var1=$( df -h "$ni" | tail -1 | awk '{print $5}' )
+        var=${var1%\%}
+        echo "$ni: $var" | tee -a diskspace.log
+
+        if [[ "$var" -ge "$threshold" ]]
+        then
+        echo "WARNING: THRESHOLD TRIGGERED $ni is at ${var}%" | tee -a diskspace.log
+	else
+        echo "DISK USAGE OK: $ni is at ${var}%" | tee -a diskspace.log
+        fi
+done
+}
+function syshealth {
+read -p "Input service here: " service
+if  systemctl is-active --quiet "$service"
+then
+        echo "$service is active"
+else
+                if  systemctl restart "$service"
+                then
+date=$(date)
+                echo restart sucessfull "$date" | tee -a services.log
+                else
+date=$(date)
+                echo RESTART FAILED , NEED MANUAL ATTENTION "$date" | tee -a services.log
+                        return 1
+                fi
+fi
+}
+
+function usermanage {
+
+users=$(grep '/bin/bash' /etc/passwd | awk -F: '{print $1}')
+sudoaccess=$(getent group sudo | awk -F: '{print $4}' | tr ',' '\n')
+
+for username in $users
+do
+        echo "$username"
+        lastlog=$( sudo lastlog | grep -w "$username")
+        pexp=$( sudo chage -l "$username" )
+echo -e "$lastlog \n\t $pexp" | tee -a usermanage.log
+           if echo "$sudoaccess" | grep -w -q "$username"
+                then
+                echo "$username" has sudo priviledge | tee -a usermanage.log
+           else
+                echo "$username" has no sudo privilidge | tee -a usermanage.log
+                fi
+done
+}
+
+function logrotate {
+
+local threshold="5000"
+logfile="${1:-}"
+#checking if input is present
+        if [[ -z "$logfile" ]]
+then
+        echo -e "Insert a log file"
+return 1
+fi
+#checking if input is a file
+        if [[ ! -f "$logfile" ]]
+then
+        echo -e "This is not a valid log file"
+return 1
+fi
+scriptbyte=$(stat -c%s "$logfile")
+#rotating the filled up file to another new one and compressing the old logs with gzip.
+        if [[ "$scriptbyte" -ge "$threshold" ]]
+then
+        echo -e "file needs rotation rotating now "
+        date=$(date +%Y-%m-%d_%H-%M-%S)
+        newfile="$logfile.$date"
+        mv "$logfile" "$newfile"
+        touch "$logfile"
+        gzip "$newfile"
+## deleting old archives
+        find "$(dirname "$logfile")" -maxdepth 1 -type f -mtime +7 -name "$(basename "$logfile").*.gz" -delete
+else
+        echo -e "file doesnt need rotation"
+fi
+}
+
+
+read -p "input here:" input
+
+case "$input" in
+"1")disklog ;;
+"2")syshealth ;;
+"3")usermanage ;;
+"4")read -p "input the logfile here:" logfile ; logrotate "$logfile";;
+*) echo -e "not a valid one, \n choose \n 1 for disklog check \n 2 for service health check \n 3 for users management \n 4 for log rotation";;
+esac
